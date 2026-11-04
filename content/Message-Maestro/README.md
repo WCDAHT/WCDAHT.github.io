@@ -94,6 +94,8 @@ detection ever picks wrong, the open dialog lets you force a specific parser.
 | **Discord DM** | `.txt` | Plain-text conversation export. Times are wall-clock with no timezone stated, so you are **asked for the source timezone** before parsing. |
 | **Kik Messenger** | `.csv` | Warrant-return CSV. If the CSV sits inside its original `RESULT_…` folder tree, the sidecar Gallery log is read too and sent media is resolved from the `content/` folder. The CSV's filename identifies the account owner. |
 | **Snapchat** | `.csv` | Warrant-return `conversations.csv`. Multi-volume returns (sibling `Production-*` folder trees) are handled: every `conversations.csv` under the case root is merged and media is located across all volumes. The account owner comes from the "Target username / User ID" line in the file header. |
+| **Synchronoss** | `.zip` | Carrier-cloud backup zip named for the phone number, read in place. Daily `messages/YYYYMMDD.csv` files are merged, and only the MMS parts and gallery media a row references are unpacked - into a disposable cache, never beside the evidence. The zip's filename identifies the account owner. Timestamps are UTC. |
+| **Twitter Tweets** | `.zip` | Law-enforcement return zip (`<username>-<accountId>-<date>-<request>.zip`), read in place. Every `tweet` record is shown in one timeline, with the ~90 account members (`account.txt`, `ip-audit.txt`, `phone-number.txt`, …) folded into the conversation's details. **A tweet's details also show the nearest login at or before it** - a correlation against `ip-audit.txt`, labelled as one, never an origin IP, because the return records none. Timestamps are UTC. |
 | **Twitter DM** | `.txt` | PGP clear-signed DM export with per-message UTC offsets. Malformed blocks are tolerated and reported, never fatal. |
 
 Two rules hold for every format:
@@ -205,8 +207,9 @@ blue) versus *received* (left), the sent/received statistics, and the
 "destination" column of the conversation list.
 
 Some formats state the owner (Kik's filename, Snapchat's header, Twitter's
-export owner) and the app sets it automatically. Formats that don't (AXIOM
-iMessage) rank the likely candidates and ask you to confirm. You can change the
+export owner, the `account.txt` of a Twitter return, the phone number a
+Synchronoss zip is named for) and the app sets it automatically. Formats that
+don't (AXIOM iMessage) rank the likely candidates and ask you to confirm. You can change the
 primary at any time in **Settings -> General**; the change is guarded by a
 confirmation because it re-orients the whole case.
 
