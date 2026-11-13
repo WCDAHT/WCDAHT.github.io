@@ -79,7 +79,7 @@ python main.py --cli
 
 ### **Supported Vehicles**
 
-* **OnStar Gen 10+** \- Extracts GPS data from OnStar NAND dumps (.CE0 files)  
+* **OnStar Gen 10+** \- Extracts GPS reports from GM OnStar NOR/NAND images (`NORimage.bin`) and `sysinfo/*.dat` state files  
 * **Toyota TL19** \- Extracts GPS data from Toyota infotainment systems (.CE0 files)  
 * **Honda Telematics** \- Extracts GPS data from Honda Android eMMC images (.USER files)
 * **Honda TLHOBINN0D1** \- Extracts GPS data from Honda telematics binary files (.CE0, .bin, .001 files)
@@ -250,22 +250,42 @@ The application automatically discovers decoders at runtime:
 
 #### **OnStar Decoder**
 
-File Format: OnStar NAND dumps (.CE0 files)  
-Data Location: GPS data stored as text within binary  
-Extraction Method: Pattern matching for GPS keywords  
-Key patterns:
+File Format: OnStar Gen 10+ NOR/NAND images - `DiskImages/NORimage.bin` in a  
+Berla extraction - and the `sysinfo/*.dat` state files carved from them  
+Data Location: CRLF text documents written directly to flash  
+Extraction Method: Document and section parsing, with fragment recovery
 
-- `gps_tow=` - GPS time of week (milliseconds)  
-- `gps_week=` - GPS week number  
-- `lat=` - Latitude in hex format  
-- `lon=` - Longitude in hex format  
-- `utc_year=`, `utc_month=`, etc. - UTC timestamp components
+**Record layout**: a document opens with a bare `[*]` line carrying
+`TimeStamp` and `Version` and ends at a `0x1A` byte. `[SectionName]` lines
+introduce runs of `key=value` lines. GPS fixes live in `GPSRegularReport<N>`
+sections - several per document, immediately adjacent to one another - so a
+report is exactly one section and no field is ever read across a section
+boundary.
+
+Report keys:
+
+- `lat` / `lon` - coordinate, little-endian double in 1e-7 degree units  
+- `utc_year` through `utc_sec` - the module's own UTC reading (`utc_sec` is a little-endian float)  
+- `gps_week` / `gps_tow` - GPS week number and time of week in milliseconds  
+- `elevation`, `sog`, `cog`, `hdop`, `sv_used_cnt` - motion and fix quality
 
 **Coordinate Format**:
 
-* Stored as 16-byte hex strings  
-* Decoded as little-endian doubles  
+* Stored as eight hex bytes, space-separated or contiguous  
+* Decoded as a little-endian double  
 * Divided by 10,000,000 for decimal degrees
+
+**Time**: the reported timestamp is the module's own `utc_*` reading. The
+redundant `gps_week`/`gps_tow` pair sits on the **GPS** timescale, which runs
+ahead of UTC by the accumulated leap seconds (18 s since 2017-01-01). It is
+converted with that offset removed and surfaced in a separate cross-check
+column alongside its delta from the UTC reading; a delta above a second flags
+a record whose two clocks disagree.
+
+**Fragment recovery**: reports whose `[*]` opening was overwritten but whose
+`key=value` lines survived are still read. The `Read From` column records
+`Document` or `Fragment` for every row, and `Times Found` counts how often an
+identical record recurs in the dump.
 
 #### **Toyota Decoder**
 
