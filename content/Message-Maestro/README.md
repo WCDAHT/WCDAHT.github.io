@@ -2,7 +2,8 @@
 
 Message Maestro is a forensic viewer and tagger for chat-conversation exports. An
 examiner opens an export produced by a forensic tool or a platform warrant return
-(iMessage, Discord, Kik, Snapchat, Twitter), browses and searches the messages,
+(iMessage, Discord, Kik, Snapchat, Twitter, Cellebrite), browses and searches the
+messages,
 tags them, aliases raw handles to readable names, sets the account owner and the
 display timezone, reviews per-case statistics, and exports court-presentable PDFs.
 It runs entirely offline: the original export is treated as evidence and is only
@@ -91,6 +92,7 @@ detection ever picks wrong, the open dialog lets you force a specific parser.
 | Platform | File | Notes |
 |----------|------|-------|
 | **AXIOM iMessage** | `.xml` | Magnet AXIOM / IEF XML export. Handles multi-GB files; iMessage and SMS threads with the same contact are merged into one conversation. Timestamps are UTC. |
+| **Cellebrite Physical Analyzer** | `.pdf` | Chat report printed by PA itself - the only format here that arrives as a *report* rather than as records, because a report is often all a receiving agency gets. Messages are read from the page: a bubble is a filled rectangle, and the message a reply quotes is redrawn *inside* it, so it is attached to the reply rather than counted twice. The account owner comes from the `(owner)` marker the report puts on a sender. Each message states its own UTC offset. Text drawn as pixels - an avatar, a redacted thumbnail - cannot be read, and the pages carrying images are reported so the gap is visible. |
 | **Discord DM** | `.txt` | Plain-text conversation export. Times are wall-clock with no timezone stated, so you are **asked for the source timezone** before parsing. |
 | **Kik Messenger** | `.csv` | Warrant-return CSV. If the CSV sits inside its original `RESULT_…` folder tree, the sidecar Gallery log is read too and sent media is resolved from the `content/` folder. The CSV's filename identifies the account owner. |
 | **Snapchat** | `.csv` | Warrant-return `conversations.csv`. Multi-volume returns (sibling `Production-*` folder trees) are handled: every `conversations.csv` under the case root is merged and media is located across all volumes. The account owner comes from the "Target username / User ID" line in the file header. |
@@ -209,7 +211,10 @@ blue) versus *received* (left), the sent/received statistics, and the
 Some formats state the owner (Kik's filename, Snapchat's header, Twitter's
 export owner, the `account.txt` of a Twitter return, the phone number a
 Synchronoss zip is named for) and the app sets it automatically. Formats that
-don't (AXIOM iMessage) rank the likely candidates and ask you to confirm. You can change the
+don't (AXIOM iMessage) rank the likely candidates and ask you to confirm. A
+Cellebrite report marks its owner, but can mark two identifiers for the same
+person - an account name in one chat and a phone number in another - and then
+it ranks them rather than choosing. You can change the
 primary at any time in **Settings -> General**; the change is guarded by a
 confirmation because it re-orients the whole case.
 
