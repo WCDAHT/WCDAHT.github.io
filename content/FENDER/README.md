@@ -33,6 +33,7 @@ I would also appreciate any assistance with analyzing QNX systems, as all of my 
     * [BMW NBT-HDD Decoder](#bmw-nbt-hdd-decoder)
     * [Stellantis Decoder](#stellantis-decoder)
     * [Denso Decoder](#denso-decoder)
+    * [Acura/Honda Telechips ec-stack Decoder](#acurahonda-telechips-ec-stack-decoder)
     * [Kia Dealer Mode Decoder](#kia-dealer-mode-decoder)
   * [Installation from Source](#installation-from-source)  
     * [Windows](#windows)  
@@ -87,6 +88,7 @@ python main.py --cli
 * **BMW NBT-HDD** \- Extracts GPS data from a raw BMW NBT-HDD image (.bin/.img/.dd/.001/.raw) **or** a manually-uploaded `trails.sqlite` / `trips.sqlite` (.sqlite/.db). Per-fix timestamps are reconstructed from the Path BLOB's TLV stream so each row carries its own UTC time (not just the trail BeginTime).
 * **Stellantis** \- Extracts GPS data directly from a raw Stellantis vehicle eMMC/HDD image (.bin/.img/.dd/.001/.raw)
 * **Denso DNNS087** \- Extracts GPS, speed, and bluetooth data from Denso and Acura Android eMMC images (.001 files)
+* **Acura/Honda Telechips ec-stack** \- Extracts Bluetooth profile-connection history, and any GPS fixes surviving in coredump memory, from raw eMMC images of the Telechips TCC8031/8034 head unit used in recent Acura/Honda vehicles (.bin/.img/.dd/.001/.raw). A **different platform** from the Denso DNNS087 above: it stores plain-text service logs rather than JSON telemetry
 * **Kia Dealer Mode** \- Extracts GPS data from Kia head unit dealer-mode log bundles (.tar.gz files)
 
 ### **Features**
@@ -114,7 +116,7 @@ python main.py --cli
 
 The CLI walks you through six prompts in order:
 
-1. **Decoder** — numbered list (Acura Denso DNNS087 = 1, BMW NBT-HDD = 2, Honda TLHOBINN0D1 = 3, Honda Telematics = 4, Kia Dealer Mode = 5, Mercedes NTG5*2 = 6, OnStar Gen 10+ = 7, Stellantis Vehicles = 8, Toyota TL19 = 9). Order is alphabetical by decoder name, so it shifts when decoders are added.
+1. **Decoder** — numbered list (Acura Denso DNNS087 = 1, Acura/Honda Telechips ec-stack = 2, Audi MIB3 = 3, BMW NBT-HDD = 4, Honda TLHOBINN0D1 = 5, Honda Telematics = 6, Kia Control Module = 7, Kia Dealer Mode USB Copy = 8, Mercedes NTG5*2 = 9, OnStar Gen 10+ = 10, Stellantis Vehicles = 11, Toyota TL19 = 12). Order is alphabetical by decoder name, so it shifts when decoders are added.
 2. **Export format** — `1` = XLSX, `2` = JSON, `3` = KML.
 3. **Examiner name** — optional; embedded in the XLSX/JSON metadata sheet.
 4. **Case number** — optional; embedded in the XLSX/JSON metadata sheet.
@@ -131,10 +133,10 @@ Output filename is auto-generated as `<input-basename>_<decoder>_<YYYYMMDD_HHMMS
 The prompts read from stdin one line at a time, so you can pipe a here-doc to drive a non-interactive run. Example — extract Stellantis GPS from a Jeep eMMC image to XLSX with no duplicate filtering:
 
 ```bash
-printf '8\n1\nYour Name\nCASE-1234\n/path/to/CFL-24-0170_EVD1_EMMC_ROM1.bin\nn\n' | python main.py --cli
+printf '11\n1\nYour Name\nCASE-1234\n/path/to/CFL-24-0170_EVD1_EMMC_ROM1.bin\nn\n' | python main.py --cli
 ```
 
-The same shape works for BMW (decoder `2`) and Mercedes (decoder `6`) with their respective raw image paths.
+The same shape works for BMW (decoder `4`), Mercedes (decoder `9`) and the Acura/Honda Telechips ec-stack (decoder `2`) with their respective raw image paths.
 
 #### **Note on Stellantis / BMW / Mercedes input**
 
@@ -409,6 +411,225 @@ The decoder creates separate data categories for comprehensive analysis:
 - Location data with GPS coordinates and navigation details  
 - Speed data with vehicle velocity measurements  
 - Bluetooth data with device connection logs and states  
+
+#### **Acura/Honda Telechips ec-stack Decoder**
+
+File Format: Raw eMMC image (.bin/.img/.dd/.001/.raw)  
+Data Location: the `log` GPT partition (plain-text service logs) and the
+`coredump_log` partition (crashed-process memory)  
+Extraction Method: streaming pattern match over the whole image, with absolute
+byte offsets retained for every record
+
+**This is not the Denso DNNS087 platform.** Despite also being an Acura, this
+is a Telechips TCC8031/8034 ("ELP") head unit running an `ec*` service stack,
+and it writes plain-text logs rather than JSON telemetry. Scanning such an
+image for the DNNS087 `Navigation.Location` / `Frame.VehicleSpeed` /
+`Phone.BluetoothConnection` records returns **zero** hits, so the two are kept
+as separate decoders. Identify the platform from these markers:
+
+| Marker | Meaning |
+| --- | --- |
+| `sysconf(env(TelechipELP))` | board environment |
+| `TCC8031/8034 Board for ELPADV` | SoC / board banner |
+| `model:[P0003HO1]` | head unit model code |
+| `libecXml`, `libecMessage`, services named `ec*` | the service stack |
+
+A dump with no `DNNS` string and no non-incidental `Denso` string belongs here.
+(Beware of false positives when grepping for the vendor: a stock image carries
+"DENSO" in the IEEE OUI table, the USB vendor-ID table, the ELF `EM_NDR1`
+constant and the Wayland `ivi_application` copyright header, none of which say
+anything about who built the unit.)
+
+**Bluetooth — `ric_access.cpp:4984`.** The Bluetooth manager logs every
+per-profile connection state change for every handset the vehicle ever talked
+to:
+
+```
+2026/09/15 22:00:25.805884   428   917 E @ecBluetoothMgr|ric_access.cpp:4984:
+    onProfileConnectionChanged: device = C8:1F:E8:A0:B5:0E, Profile = 6,
+    state = 1, reason = -1, requestprofile :6.
+```
+
+Each event yields the handset MAC, the profile, the resulting state, PID/TID
+and the byte offset. MACs are resolved to the friendly name and negotiated
+profile set the handset advertised, recovered from the
+`req:register(id(..), addr(..), name(..), profile(..))` lines in the same log.
+
+Neither enum has a symbolic table in the firmware — the manufacturer never
+shipped one — so both were derived empirically from four independent lines of
+evidence across the 3,938 events in the reference image. Figures are
+**unfiltered**; no selection is needed to reach the mapping.
+
+1. **Structural.** `reason` is populated *only* when `state = 0` and is `-1`
+   for states 1/2/3, with zero exceptions. A reason attaches to the outcome
+   that has a cause to report — a failure.
+2. **The stack's own result line** (`DMWrapper.cpp:2420`/`:2536`), same device
+   within 2 s: `state 0` → `ope(Connect) result(Failed)` in **1,348 of 1,352**
+   cases (99.7%); `state 1` → `result(Succeed)` (81%); `state 2` →
+   `ope(Disconnect) result(Succeed)` (81%).
+3. **What the HMI showed the driver** (`btdevstatus_pri(hfp(..))`): `state 0` →
+   `Disconnected` 96%; `state 1` → `Connected` 97%; `state 2` →
+   `Disconnecting`/`Disconnected` 91%.
+4. **Decisive, and free of word-interpretation.** The HMI keeps a live
+   connection register, `btdevice(curcon_hfp_pri(..), curcon_avp(..))`, holding
+   the device ID currently connected or empty. Sampling it before each event
+   and after a 10 s settle (it lags briefly during teardown), 3,281
+   observations: a `state 1` event **never** turned the register off (0 of
+   435); a `state 2` event **never** turned it on (0 of 404); a `state 0` event
+   left it empty (99.5%). If `state 1` meant "connecting" and `state 2`
+   "connected", `state 2` would be the event switching the register on — it
+   never does.
+
+| Profile | Meaning | State | Meaning |
+| --- | --- | --- | --- |
+| 1 | HFP (hands-free / calling) | 0 | **Not connected** — attempt failed |
+| 5 | PBAP (phonebook access) | 1 | Connected |
+| 6, 7 | A2DP/AVRCP (audio streaming) | 2 | Disconnected |
+| 15 | SPP (serial port / iAP) | 3 | Disconnecting |
+
+> **`state = 0` does not mean "was connected, then dropped."** It is a
+> connection *attempt that never succeeded* — the handset was remembered and in
+> range, but no link was established. It is also the single most common value
+> (71% of events in the reference image), so reading it as a connection will
+> dramatically overstate how often a phone was actually present in the vehicle.
+> In that image one handset logged 1,164 events and connected exactly **once**.
+> Sub-second `1 -> 2` pairs are duplicate notifications for one transition, not
+> two events — 413 of 551 were duplicates, leaving 138 genuine sessions.
+
+Both observed `reason` values are causes of a *failed* attempt; neither
+indicates success. `reason 2` is the general case (2,742 events, all devices
+and profiles) and `reason 0` is confined to SPP on a single handset (39
+events). What distinguishes them is **not** established, so the decoder reports
+them without inventing a mechanism. One trap when reading the 39 by hand: they
+are followed by `SppCtrl::notifyConnected ... status :1`, but that method is a
+*result* callback despite its name and the authoritative next line reads
+`result(Failed)`.
+
+**Timestamps are JST.** The `ec*` logger renders local wall-clock with no zone
+suffix, and on this platform that clock is Japan Standard Time regardless of
+the market the vehicle is sold into. The decoder converts to UTC and Unix epoch
+using a fixed UTC+09:00 — JST has no daylight saving, so the offset is exact
+year-round — and also reports the original local string so the as-logged value
+stays visible for the chain of custody. The reading is checkable against the
+data itself: re-expressing successful-connection events in the vehicle's
+operating zone should leave the small hours empty, whereas a wrong zone
+scatters driving across the middle of the night.
+
+**Location.** These units stream position to the connected handset over
+CarPlay/iAP (`iAPMgrStartLocationInformation(SentenceTypeAttr(GpggaGprmcPascd))`)
+rather than persisting a location history, so there is usually **no stored
+track to recover** — the location evidence lives on the phone. What can survive
+is NMEA sitting in crashed-process memory in `coredump_log`. The decoder
+recovers GGA/RMC/GLL sentences from anywhere in the image and **verifies each
+sentence's own XOR checksum before reporting it**, since a coredump is
+arbitrary binary and an unvalidated regex hit is not evidence of a fix. GGA
+quality indicators are reported in full, so a dead-reckoning estimate
+(`quality 6`) is never silently presented as a satellite fix.
+
+**Rotated gzip archives — where most of the history actually is.** The live
+text log is only a small ring at the head of the `log` partition. Everything
+older has been gzipped in place, and those archives hold the overwhelming
+majority of the record. The decoder finds them, inflates them and scans the
+recovered text for the same events, with no extra steps.
+
+On the reference image this is not a marginal gain:
+
+| | live text ring | inside gzip archives |
+| --- | ---: | ---: |
+| Bluetooth events | 3,938 | 30,519 |
+| events found *only* here | — | 26,697 |
+| handsets visible | 4 | **6** |
+
+Recovering the archives multiplied the Bluetooth record **7.8×** and exposed two
+handsets that appear nowhere in the live log at all. Reading only the live ring
+would have missed them entirely.
+
+Every exported row carries a `Source` column naming the archive it came from
+(or `live log`), because a decompressed byte has no single image offset. The
+same line usually exists in both the live ring and whichever archive later
+captured it, so events are de-duplicated on content — timestamp to the
+microsecond plus pid/tid/device/profile/state/reason — not on offset. Genuine
+stack duplicates differ in their timestamp and so correctly survive.
+
+**Damaged and purged archives.** `gzip` and `zlib.decompress` raise on a
+truncated member and discard the partial output with it. `src/utils/`
+`deflate_recover.py` streams instead and keeps every byte decoded before the
+damage: on the reference image 7 damaged members still yielded 0.6–7.1 MiB
+each. `inflate_resilient()` goes further and resynchronises *past* a hard
+fault onto the next DEFLATE block boundary, so the intact tail of a damaged
+member is recovered too rather than being abandoned at the first error.
+
+> **Content from a damaged member must be validated before it is believed.**
+> DEFLATE has no internal error detection. Altered bytes either hit an invalid
+> code (which faults) or decode into valid-but-wrong symbols (which does not),
+> and only the gzip CRC catches the second case — which is precisely what a
+> damaged member has lost. Measured on a real archive, **four** flipped bytes
+> produced up to **3.7 MB of silently wrong output**, every byte of which the
+> decoder reported as successfully decoded. The `known` bitmap distinguishes
+> *decoded* from *placeholder*; it is not an integrity check.
+>
+> The fix is to make the record format do the certifying the stream cannot.
+> The decoder screens every record recovered from a non-`COMPLETE` archive
+> against the value domains the records are observed to obey — a real calendar
+> date in a sane year, a plausible pid/tid, and profile/state/reason drawn from
+> their known sets. Corrupted output degenerates into noise that cannot
+> satisfy that, so with damage injected at four different depths this gave
+> **zero false accepts while still returning every genuine record**. Records
+> from CRC-verified `COMPLETE` archives are not screened, since there an
+> unusual value is real data rather than corruption. It also handles the harder case of a member whose *header* is gone —
+there is no gzip magic left to find, no known bit alignment and no Huffman
+tables, and zlib cannot start mid-stream at all. See that module's docstring
+for the method, the measured recovery rate (100.0000% of bytes it marks as
+recovered were byte-exact against ground truth) and, importantly, its limits:
+the most repetitive strings in a log are the *least* recoverable from a
+headless stream, because repetition is exactly what gets back-referenced into
+the lost prefix.
+
+Beware of false positives when carving: a raw image contains the bytes
+`1f 8b 08` by coincidence inside other compressed data. On the reference image
+156 of 269 candidate headers in the `log` partition were spurious. Validating
+the gzip header's reserved FLG bits and requiring a minimum decompressed size
+removed all of them (the 112 genuine archives were also every one of the
+1 KiB-aligned candidates).
+
+**Reading the logs themselves — `tools/extract_logs.py`.** The decoder extracts
+*events*; sometimes you want the log text. This standalone tool reassembles the
+whole service log out of an image:
+
+```bash
+python tools/extract_logs.py <image> -o <outdir>
+```
+
+It writes `by-day/YYYY-MM-DD.log` (de-duplicated, time-ordered), a `MANIFEST.txt`
+recording every archive with its CRC verification result, a `COVERAGE.txt`
+giving per-day line counts with gaps called out explicitly, and an
+`ARCHIVE_INDEX.txt` (below). It handles the three things that make this awkward:
+the live ring wraps so it is not in time order; the archives overlap the ring so
+naive concatenation double-counts; and two formats are interleaved, the `ec*`
+service format which carries a full date and plain syslog which carries **no
+year**. Syslog lines are dated by carrying forward the surrounding service-format
+date and are counted separately in `COVERAGE.txt`, so an inferred date is never
+mistaken for a logged one.
+
+**Proving what was deleted — `ARCHIVE_INDEX.txt`.** The `log` partition is an
+ext4 filesystem mounted at `/var/debuglog` (block size 1024, which is why
+archives sit on 1 KiB boundaries), and rotation writes
+`/var/debuglog/normal/log.<SEQ>_<YYYYMMDD>_<HHMMSS>.gz`. Those filenames survive
+in directory entries and SELinux audit records — tiny structures in different
+blocks from the 5 MiB payloads — so a purged archive routinely leaves its
+**name** behind after its **contents** have been reallocated.
+
+`<SEQ>` is a rotation counter that wraps at 100, so the named archives
+reconstruct the rotation series and **a gap in the sequence is affirmative
+evidence that an archive existed and has been destroyed**. That is a materially
+stronger statement than "no data for that day". On the reference image: 214
+rotations are named, while sequence gaps evidence **873 more** that were created
+and purged — against only 112 archives whose content is still recoverable.
+
+**Large images.** The image is streamed in overlapping 64 MiB windows rather
+than read into memory, so full multi-gigabyte eMMC dumps are processed without
+exhausting RAM. Byte offsets are tracked as absolute file offsets throughout,
+so the offset reported for each entry is the real one.
 
 #### **BMW NBT-HDD Decoder**
 
